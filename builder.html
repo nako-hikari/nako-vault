@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Vault Builder</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 18px; font: 16px/1.5 system-ui, sans-serif; background: #0e0e11; color: #e6e8eb; }
+  main { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  p { margin: 0 0 10px; }
+  .sub, .hint { color: #9aa3ad; font-size: 14px; }
+  .card { background: #16181d; border: 1px solid #2a2d35; border-radius: 12px; padding: 14px; margin: 14px 0; }
+  input[type=text], input[type=password], textarea {
+    width: 100%; padding: 10px 12px; margin: 4px 0; border-radius: 8px; border: 1px solid #343a42;
+    background: #0e0e11; color: inherit; font: 16px/1.4 system-ui, sans-serif;
+  }
+  textarea { min-height: 90px; font: 14px/1.4 ui-monospace, monospace; resize: vertical; }
+  input[type=file] { width: 100%; margin: 6px 0; color: #9aa3ad; font-size: 14px; }
+  button, a.btn {
+    display: inline-block; padding: 11px 16px; border: 0; border-radius: 8px; background: #4f8cff; color: #fff;
+    font-size: 16px; font-weight: 600; text-decoration: none; text-align: center; cursor: pointer;
+  }
+  button.secondary { background: #2a2d35; }
+  button.small { padding: 6px 10px; font-size: 14px; }
+  button.wide { width: 100%; margin-top: 8px; }
+  button:disabled { opacity: .5; }
+  .item { border-top: 1px solid #2a2d35; padding: 10px 0; }
+  .item:first-child { border-top: 0; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > input { flex: 1; min-width: 0; }
+  .tag { font-size: 12px; padding: 1px 7px; border-radius: 10px; background: #2a2d35; color: #9aa3ad; }
+  .tag.new { background: #1f4d2f; color: #8ee6a6; }
+  .ok { color: #6fd68a; } .err { color: #ff7b7b; }
+  #msg { margin-top: 12px; min-height: 22px; font-size: 15px; white-space: pre-line; }
+  #out { display: grid; gap: 8px; margin-top: 12px; }
+  label.lbl { display: block; margin-top: 8px; font-size: 14px; color: #b8c0c8; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: #9aa3ad; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Vault Builder</h1>
+  <p class="sub">Encrypts your tools in this browser and gives you two files to upload. Nothing leaves your device.</p>
+
+  <div class="card">
+    <h2>1. Passphrase</h2>
+    <input type="password" id="pass" placeholder="Passphrase (12+ characters)" autocomplete="off">
+    <input type="password" id="pass2" placeholder="Repeat passphrase" autocomplete="off">
+    <p class="hint" id="status"></p>
+    <div class="row">
+      <button class="secondary small" id="loadSite">Load current vault from this site</button>
+      <button class="secondary small" id="newPass" hidden>Use a new passphrase</button>
+    </div>
+    <details>
+      <summary>Load from files instead</summary>
+      <label class="lbl">vault.json</label>
+      <input type="file" id="fileJson" accept=".json,application/json">
+      <label class="lbl">vault.enc</label>
+      <input type="file" id="fileEnc">
+      <button class="secondary small" id="loadFiles">Load these files</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>2. Tools</h2>
+    <label class="lbl">Folder for the files you add next (optional)</label>
+    <input type="text" id="batchFolder" placeholder="e.g. minecraft/command-tool" autocapitalize="off" autocorrect="off">
+    <label class="lbl">Add HTML files</label>
+    <input type="file" id="addFiles" multiple accept=".html,.htm,text/html">
+    <details>
+      <summary>Add a whole folder (computer) or paste HTML</summary>
+      <label class="lbl">Pick a folder (its subfolders become your folders)</label>
+      <input type="file" id="addDir" webkitdirectory multiple>
+      <label class="lbl">Or paste HTML (first line: &lt;!-- Page Name --&gt;)</label>
+      <input type="text" id="pasteName" value="tool.html" autocapitalize="off">
+      <textarea id="paste" placeholder="&lt;!-- My Tool --&gt;&#10;&lt;!DOCTYPE html&gt;..."></textarea>
+      <button class="secondary small" id="addPaste">Add pasted HTML</button>
+    </details>
+    <p class="hint" style="margin-top:10px">A folder holding just one page shows up as that page, named by its first-line comment. A folder with several pages or subfolders shows up under the folder name.</p>
+    <div id="list"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Extra files to keep offline (optional)</h2>
+    <p class="hint">One web address per line. Most are found automatically.</p>
+    <textarea id="extra" placeholder="https://cdn.example.com/lib.js"></textarea>
+  </div>
+
+  <button class="wide" id="build">Build vault</button>
+  <div id="msg" role="status"></div>
+  <div id="out"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const ITER = 600000;
+const b64e = u8 => btoa(String.fromCharCode(...u8));
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function deriveRaw(pass, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, 256));
+}
+const aesKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+async function encryptPack(raw, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(raw), new TextEncoder().encode(JSON.stringify(obj))));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv); out.set(ct, 12);
+  return out;
+}
+async function decryptPack(raw, bytes) {
+  const u = new Uint8Array(bytes);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, await aesKey(raw), u.slice(12));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+const RES_EXT = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|json|wasm|mp3|ogg|wav)$/i;
+const CDN_HOSTS = /^(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|raw\.githubusercontent\.com|fonts\.googleapis\.com|fonts\.gstatic\.com|ajax\.googleapis\.com|esm\.sh|cdn\.skypack\.dev)$/;
+function findExternals(text) {
+  const found = new Set();
+  for (const m of text.matchAll(/https?:\/\/[^\s"'`<>()\\]+/g)) {
+    const raw = m[0].replace(/[.,;]+$/, '');
+    if (raw.includes('${') || raw.includes('{{') || raw.includes('...')) continue;
+    try {
+      const u = new URL(raw);
+      u.hash = '';
+      if (CDN_HOSTS.test(u.hostname) || RES_EXT.test(u.pathname)) found.add(u.href);
+    } catch (e) {}
+  }
+  return found;
+}
+
+function parseTool(text) {
+  const m = text.match(/^﻿?\s*<!--([\s\S]*?)-->\s*/);
+  if (m && m[1].trim() && !/^\s*doctype/i.test(m[1])) {
+    return { name: m[1].replace(/\s+/g, ' ').trim(), html: text.slice(m[0].length) };
+  }
+  return { name: null, html: text.replace(/^﻿/, '') };
+}
+const titleOf = html => { const t = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i); return t ? t[1].trim() : ''; };
+const cleanFolder = s => String(s || '').split('/').map(x => x.trim()).filter(x => x && x !== '.' && x !== '..').join('/');
+const toolKey = t => (t.folder ? t.folder + '/' : '') + t.file;
+
+let items = [];
+let vaultParams = null;
+let loadedRaw = null;
+let loadedPass = '';
+
+function msg(text, cls) {
+  $('msg').textContent = text;
+  $('msg').className = cls || '';
+}
+
+function refreshMode() {
+  const existing = !!vaultParams;
+  $('pass2').hidden = existing;
+  $('newPass').hidden = !existing;
+  $('status').textContent = existing
+    ? 'Editing your existing vault. Use the same passphrase you loaded it with.'
+    : 'New vault: choose a passphrase and repeat it. Or load your current vault to edit it.';
+}
+
+function render() {
+  const box = $('list');
+  box.textContent = '';
+  if (!items.length) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = 'No tools yet.';
+    box.appendChild(p);
+    return;
+  }
+  items.forEach((it, idx) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'item';
+
+    const top = document.createElement('div');
+    top.className = 'row';
+    const name = document.createElement('input');
+    name.type = 'text'; name.value = it.name; name.setAttribute('aria-label', 'Page name');
+    name.addEventListener('input', () => { it.name = name.value; });
+    const del = document.createElement('button');
+    del.className = 'secondary small'; del.textContent = 'Remove';
+    del.addEventListener('click', () => { items.splice(idx, 1); render(); });
+    top.append(name, del);
+
+    const mid = document.createElement('div');
+    mid.className = 'row';
+    const folder = document.createElement('input');
+    folder.type = 'text'; folder.value = it.folder; folder.placeholder = 'folder (optional)';
+    folder.setAttribute('aria-label', 'Folder');
+    folder.autocapitalize = 'off';
+    folder.addEventListener('change', () => { it.folder = cleanFolder(folder.value); folder.value = it.folder; });
+    mid.append(folder);
+
+    const meta = document.createElement('div');
+    meta.className = 'hint';
+    const tag = document.createElement('span');
+    tag.className = 'tag' + (it.dateAdded ? '' : ' new');
+    tag.textContent = it.dateAdded ? 'in vault' : 'new';
+    meta.append(tag, ' ' + it.file + '  ' + Math.round(it.html.length / 1024 * 10) / 10 + ' KB');
+
+    wrap.append(top, mid, meta);
+    box.appendChild(wrap);
+  });
+}
+
+async function addTool(fileName, text, folder) {
+  const parsed = parseTool(text);
+  const fallback = titleOf(parsed.html) || fileName.replace(/\.html?$/i, '');
+  const f = cleanFolder(folder);
+  const existing = items.find(i => i.folder === f && i.file === fileName);
+  if (existing) {
+    existing.html = parsed.html;
+    if (parsed.name) existing.name = parsed.name;
+  } else {
+    items.push({ name: parsed.name || fallback, folder: f, file: fileName, html: parsed.html, dateAdded: null });
+  }
+  return !!parsed.name;
+}
+
+async function addFileList(files, useRelative) {
+  const missing = [];
+  for (const f of files) {
+    if (!/\.html?$/i.test(f.name)) continue;
+    let folder = $('batchFolder').value;
+    if (useRelative && f.webkitRelativePath) {
+      const parts = f.webkitRelativePath.split('/');
+      parts.shift(); parts.pop();
+      if (parts.some(p => p.startsWith('.') || p.startsWith('_'))) continue;
+      folder = parts.join('/');
+    }
+    const hadName = await addTool(f.name, await f.text(), folder);
+    if (!hadName) missing.push(f.name);
+  }
+  render();
+  msg(missing.length ? 'No "<!-- Page Name -->" first line in: ' + missing.join(', ') + '\nUsed the page title or file name instead. You can rename them above.' : '');
+}
+
+$('addFiles').addEventListener('change', async e => { await addFileList(e.target.files, false); e.target.value = ''; });
+$('addDir').addEventListener('change', async e => { await addFileList(e.target.files, true); e.target.value = ''; });
+$('addPaste').addEventListener('click', async () => {
+  const text = $('paste').value;
+  if (!text.trim()) return msg('Paste some HTML first.', 'err');
+  let fileName = $('pasteName').value.trim() || 'tool.html';
+  if (!/\.html?$/i.test(fileName)) fileName += '.html';
+  const hadName = await addTool(fileName, text, $('batchFolder').value);
+  $('paste').value = '';
+  render();
+  msg(hadName ? '' : 'No "<!-- Page Name -->" first line, used the page title or file name instead.');
+});
+
+async function loadVault(params, encBytes) {
+  const pass = $('pass').value;
+  if (pass.length < 12) return msg('Type your passphrase first (12+ characters).', 'err');
+  msg('Opening vault...');
+  await new Promise(r => setTimeout(r, 30));
+  const raw = await deriveRaw(pass, b64d(params.salt), params.iter);
+  let data;
+  try {
+    data = await decryptPack(raw, encBytes);
+  } catch (e) {
+    return msg('Wrong passphrase for that vault.', 'err');
+  }
+  vaultParams = params; loadedRaw = raw; loadedPass = pass;
+  items = (data.tools || []).map(t => ({ name: t.name, folder: t.folder || '', file: t.file, html: t.html, dateAdded: t.dateAdded }));
+  $('extra').value = (data.extra || []).join('\n');
+  refreshMode(); render();
+  msg('Loaded ' + items.length + ' tools. Add, rename or remove, then build.', 'ok');
+}
+
+$('loadSite').addEventListener('click', async () => {
+  try {
+    const j = await fetch('/vault.json', { cache: 'no-store' });
+    const e = await fetch('/vault.enc', { cache: 'no-store' });
+    if (!j.ok || !e.ok) return msg('No vault found on this site yet. Add tools below and build a new one.');
+    await loadVault(await j.json(), await e.arrayBuffer());
+  } catch (err) {
+    msg('Could not load a vault from this site. Use "Load from files" instead.', 'err');
+  }
+});
+
+$('loadFiles').addEventListener('click', async () => {
+  const fj = $('fileJson').files[0], fe = $('fileEnc').files[0];
+  if (!fj || !fe) return msg('Pick both vault.json and vault.enc.', 'err');
+  try {
+    await loadVault(JSON.parse(await fj.text()), await fe.arrayBuffer());
+  } catch (err) {
+    msg('Those files could not be read as a vault.', 'err');
+  }
+});
+
+$('newPass').addEventListener('click', () => {
+  vaultParams = null; loadedRaw = null; loadedPass = '';
+  $('pass').value = ''; $('pass2').value = '';
+  refreshMode();
+  msg('Type a new passphrase twice, then build. Everything gets re-encrypted with it.');
+});
+
+function download(label, filename, bytes, type) {
+  const a = document.createElement('a');
+  a.className = 'btn';
+  a.textContent = label;
+  a.download = filename;
+  a.href = URL.createObjectURL(new Blob([bytes], { type: type || 'application/octet-stream' }));
+  $('out').appendChild(a);
+}
+
+$('build').addEventListener('click', async () => {
+  const pass = $('pass').value;
+  $('out').textContent = '';
+  if (pass.length < 12) return msg('Passphrase must be at least 12 characters.', 'err');
+  if (!items.length) return msg('Add at least one tool.', 'err');
+  const seen = new Set();
+  for (const it of items) {
+    const k = toolKey(it);
+    if (seen.has(k)) return msg('Two tools share the same folder and file name (' + k + '). Change a folder.', 'err');
+    seen.add(k);
+  }
+  $('build').disabled = true;
+  try {
+    let raw, params;
+    if (vaultParams) {
+      if (pass !== loadedPass) throw new Error('That is not the passphrase you loaded this vault with. To change it, press "Use a new passphrase".');
+      raw = loadedRaw; params = vaultParams;
+    } else {
+      if (pass !== $('pass2').value) throw new Error('Passphrases do not match.');
+      msg('Working...');
+      await new Promise(r => setTimeout(r, 30));
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      raw = await deriveRaw(pass, salt, ITER);
+      params = { v: 1, kdf: 'PBKDF2-HMAC-SHA256', iter: ITER, salt: b64e(salt) };
+    }
+    const now = new Date().toISOString();
+    const extra = $('extra').value.split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+    const externals = new Set();
+    items.forEach(i => findExternals(i.html).forEach(u => externals.add(u)));
+    const data = {
+      v: 2,
+      built: now,
+      tools: items.map(i => ({ name: i.name.trim() || i.file, folder: i.folder, file: i.file, dateAdded: i.dateAdded || now, html: i.html })),
+      externals: [...externals].sort(),
+      extra
+    };
+    const enc = await encryptPack(raw, data);
+    const check = await decryptPack(raw, enc);
+    if (check.tools.length !== data.tools.length || check.tools.some((t, n) => t.html !== data.tools[n].html)) throw new Error('Verification failed. Nothing was produced.');
+    vaultParams = params; loadedRaw = raw; loadedPass = pass;
+    items.forEach((i, n) => { i.dateAdded = data.tools[n].dateAdded; });
+    refreshMode(); render();
+    download('Download vault.enc (' + Math.round(enc.length / 1024) + ' KB)', 'vault.enc', enc);
+    download('Download vault.json', 'vault.json', JSON.stringify(params, null, 2) + '\n', 'application/json');
+    msg('Done. ' + items.length + ' tools encrypted and verified.\nUpload vault.enc to the root of your GitHub repo, replacing the old one.\nvault.json only matters the first time (or if you changed the passphrase).', 'ok');
+  } catch (err) {
+    msg(err.message, 'err');
+  }
+  $('build').disabled = false;
+});
+
+refreshMode();
+render();
+</script>
+</body>
+</html>

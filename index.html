@@ -240,13 +240,13 @@ async function decryptBlob(buf, k) {
     const u = new Uint8Array(buf);
     return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, k, u.slice(12));
 }
-async function fetchBytes(url) {
-    const res = await fetch(url);
+async function fetchBytes(url, fresh) {
+    const res = await fetch(url, fresh ? { cache: 'reload' } : undefined);
     if (!res.ok) throw new Error('Request failed: ' + res.status + ' ' + url);
     return res.arrayBuffer();
 }
-async function readVault(k) {
-    return JSON.parse(new TextDecoder().decode(await decryptBlob(await fetchBytes('/vault.enc'), k)));
+async function readVault(k, fresh) {
+    return JSON.parse(new TextDecoder().decode(await decryptBlob(await fetchBytes('/vault.enc', fresh), k)));
 }
 
 let key = null;
@@ -255,6 +255,39 @@ let externals = [];
 let loaded = false;
 let pins = JSON.parse(localStorage.getItem('nako-pins') || '[]');
 let list = localStorage.getItem('nako-view') === 'list';
+let pack = new Map();
+
+const toolKey = t => (t.folder ? t.folder + '/' : '') + t.file;
+
+function buildTree(items) {
+    const root = { files: [], dirs: new Map() };
+    for (const it of items) {
+        let n = root;
+        for (const part of (it.folder || '').split('/').filter(Boolean)) {
+            if (!n.dirs.has(part)) n.dirs.set(part, { files: [], dirs: new Map() });
+            n = n.dirs.get(part);
+        }
+        n.files.push(it);
+    }
+    const nodesOf = n => {
+        const nodes = n.files.map(f => ({ type: 'tool', name: f.name, path: toolKey(f), dateAdded: f.dateAdded, icon: f.icon }));
+        for (const [name, d] of n.dirs) {
+            const sub = nodesOf(d);
+            if (!sub.length) continue;
+            if (d.files.length === 1 && d.dirs.size === 0) nodes.push(sub[0]);
+            else nodes.push({ type: 'category', name, folder: name, children: sub });
+        }
+        return nodes;
+    };
+    return nodesOf(root);
+}
+
+function applyVault(data) {
+    const items = data.tools || [];
+    pack = new Map(items.map(t => [toolKey(t), t.html]));
+    tree = buildTree(items);
+    externals = [...(data.externals || []), ...(data.extra || [])];
+}
 
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
@@ -357,7 +390,7 @@ function render() {
 }
 
 function showLocked(msg) {
-    key = null; tree = []; externals = []; loaded = false;
+    key = null; tree = []; externals = []; pack = new Map(); loaded = false;
     closeViewer();
     $('app').hidden = true;
     $('lockBtn').hidden = true;
@@ -369,8 +402,7 @@ function showLocked(msg) {
 
 function startSession(k, data) {
     key = k;
-    tree = data.tools || [];
-    externals = data.externals || [];
+    applyVault(data);
     loaded = true;
     $('lock').hidden = true;
     $('app').hidden = false;
@@ -449,18 +481,15 @@ async function openTool(path) {
     $('viewerTitle').textContent = node ? node.name : 'Tool';
     $('viewer').hidden = false;
     document.body.style.overflow = 'hidden';
-    try {
-        const url = '/' + path.split('/').map(encodeURIComponent).join('/');
-        const html = new TextDecoder().decode(await decryptBlob(await fetchBytes(url), key));
-        if (token !== openToken) return;
-        $('frame').srcdoc = html;
-    } catch (err) {
-        console.error(err);
-        if (token !== openToken) return;
+    const html = pack.get(path);
+    if (token !== openToken) return;
+    if (html === undefined) {
         closeViewer();
-        showModal('Could not open tool', 'The file is missing or the vault changed. Try the refresh button, or unlock again.');
+        showModal('Could not open tool', 'This tool is not in the vault anymore. Try the refresh button.');
         history.replaceState(null, '', lastList === 'list-unset' ? location.pathname : lastList);
+        return;
     }
+    $('frame').srcdoc = html;
 }
 
 function closeViewer() {
@@ -518,12 +547,15 @@ async function checkUpdates() {
     try {
         if (!navigator.onLine) {
             showModal('Offline', 'You are offline. Showing the saved list.');
-        } else if (hasSW) {
-            const reg = await navigator.serviceWorker.getRegistration();
-            if (reg) await reg.update();
+        } else {
+            if (hasSW) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                if (reg) await reg.update();
+            }
+            if (key) { applyVault(await readVault(key, true)); route(); warmExternals(); }
         }
-        if (key) { const data = await readVault(key); tree = data.tools || []; externals = data.externals || []; route(); warmExternals(); }
     } catch (err) {
+        if (err && err.name === 'OperationError') return lockNow();
         console.error(err);
         showModal('Refresh failed', 'Showing the list you already have. Check your connection and try again.');
     }
@@ -587,10 +619,19 @@ if (hasSW) {
     navigator.serviceWorker.addEventListener('controllerchange', async () => {
         showNet();
         if (hadController && key) {
-            try { const data = await readVault(key); tree = data.tools || []; externals = data.externals || []; route(); warmExternals(); }
+            try { applyVault(await readVault(key)); route(); warmExternals(); }
             catch (err) { if (err && err.name === 'OperationError') lockNow(); }
         }
         hadController = true;
+    });
+    navigator.serviceWorker.addEventListener('message', async e => {
+        const url = e.data && e.data.url;
+        if (url === '/vault.enc' && key) {
+            try { applyVault(await readVault(key)); route(); warmExternals(); }
+            catch (err) { if (err && err.name === 'OperationError') lockNow(); }
+        } else if (url === '/index.html') {
+            showModal('Update ready', 'A new version of the app is ready.', { confirmText: 'Reload', onConfirm: () => location.reload() });
+        }
     });
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('/service-worker.js').then(showNet).catch(console.error);
