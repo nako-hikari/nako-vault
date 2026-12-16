@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Tools Vault</title>
+<link rel="stylesheet" href="/css/nako.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/gh/nako-hikari/assets@main/css/nako.css';">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0e0e11">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Vault">
+<style>
+[hidden] { display: none !important; }
+body { align-items: center; justify-content: flex-start; }
+.row { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
+.spread { justify-content: space-between; }
+.stack { display: flex; flex-direction: column; gap: var(--space-sm); }
+.field { flex: 1 1 220px; display: flex; align-items: center; gap: var(--space-sm); }
+.field input, .field select { flex: 1; min-width: 0; }
+.muted { font-size: var(--fs-sm); color: var(--text-muted); }
+.crumb.current { color: var(--text-muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-md); }
+.grid.list { grid-template-columns: 1fr; gap: var(--space-sm); }
+.grid > .full { grid-column: 1 / -1; text-align: center; }
+.tool-card { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-md); margin: 0; border-left: 4px solid var(--border-color); transition: border-color var(--transition-fast); }
+.tool-card:hover, .tool-card:focus-within { border-left-color: var(--accent-light); }
+.tool-card.folder { border-left-color: var(--accent-dark); }
+.tool-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-md); text-decoration: none; color: inherit; }
+.tool-name { font-weight: var(--fw-semibold); color: var(--text-bright); word-break: break-word; }
+.pin img { opacity: 0.4; }
+.pin.on { background: var(--accent-dark); }
+.pin.on img { opacity: 1; }
+
+#lock { width: 100%; max-width: 420px; margin-top: 12vh; }
+#lock input[type=password] { width: 100%; }
+.check { display: flex; align-items: center; gap: var(--space-sm); cursor: pointer; }
+.check input { width: auto; margin: 0; }
+#viewer { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg-primary, #0e0e11); }
+#viewer .bar { display: flex; align-items: center; gap: var(--space-sm); padding: calc(env(safe-area-inset-top, 0px) + 6px) 10px 6px; border-bottom: 1px solid var(--border-color, #2a2a33); }
+#viewer .bar .tool-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#viewer iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+</style>
+</head>
+<body>
+
+<div class="wrapper">
+    <div class="theme-toggle-row">
+        <button class="theme-toggle interactive" onclick="toggleTheme()" aria-label="Toggle theme">
+            <img id="theme-icon" class="icon" src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/moon.png" alt="">
+        </button>
+    </div>
+
+    <div class="row spread">
+        <h1>Tools Vault</h1>
+        <span class="row">
+            <span class="badge" id="net"></span>
+            <button class="secondary interactive" id="lockBtn" hidden>Lock</button>
+        </span>
+    </div>
+
+    <form class="card stack" id="lock" hidden autocomplete="off">
+        <div class="tool-name">Enter your passphrase</div>
+        <input type="password" id="pass" placeholder="Passphrase" aria-label="Passphrase" autocomplete="current-password">
+        <label class="check muted"><input type="checkbox" id="remember"> Stay unlocked on this device</label>
+        <button class="primary interactive" id="unlockBtn" type="submit">Unlock</button>
+        <div class="muted" id="lockMsg" role="status"></div>
+    </form>
+
+    <div id="app" hidden>
+        <div class="card stack">
+            <div class="field">
+                <img class="icon" src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/search.png" alt="">
+                <input type="search" id="search" placeholder="Search tools (press /)" aria-label="Search tools">
+            </div>
+            <div class="row">
+                <div class="field">
+                    <img class="icon" src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/sort.png" alt="">
+                    <select id="sort" aria-label="Sort">
+                        <option value="date-desc">Newest first</option>
+                        <option value="date-asc">Oldest first</option>
+                        <option value="name-asc">Name (A to Z)</option>
+                        <option value="name-desc">Name (Z to A)</option>
+                    </select>
+                </div>
+                <button class="secondary interactive" id="view"></button>
+                <button class="icon-button interactive" id="reload" aria-label="Check for updates">
+                    <img class="icon" src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/refresh.png" alt="">
+                </button>
+            </div>
+        </div>
+
+        <div class="row" id="crumbs"></div>
+
+        <div class="row spread">
+            <span class="muted" id="count"></span>
+            <button class="secondary interactive" id="unpin" hidden>Clear pins</button>
+        </div>
+
+        <div class="grid" id="grid"></div>
+    </div>
+
+    <div class="footer">
+        <div class="footer-title">Nako Hikari</div>
+        <div class="footer-links">
+            <a href="https://github.com/nako-hikari/" target="_blank" class="social">
+                <img src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/github.png" alt="GitHub">
+                GitHub
+            </a>
+            <a href="https://m.youtube.com/@NaCryst" target="_blank" class="social">
+                <img src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/youtube.png" alt="YouTube">
+                YouTube
+            </a>
+            <a href="https://www.tiktok.com/@nako_hikari_mc" target="_blank" class="social">
+                <img src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/tiktok.png" alt="TikTok">
+                TikTok
+            </a>
+            <a href="https://ko-fi.com/arialicee" target="_blank" class="social kofi">
+                <img src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/kofi.png" alt="Ko-fi">
+                Support me on Ko-fi
+            </a>
+        </div>
+    </div>
+</div>
+
+<div id="viewer" hidden>
+    <div class="bar">
+        <button class="secondary interactive" id="viewerBack">&larr; Back</button>
+        <span class="tool-name" id="viewerTitle"></span>
+    </div>
+    <iframe id="frame" title="Tool"></iframe>
+</div>
+
+<div class="modal-overlay" id="nakoModal">
+    <div class="modal">
+        <div class="modal-header">
+            <h2 class="modal-title" id="nakoModalTitle"></h2>
+            <button class="modal-close interactive" onclick="closeNakoModal()" aria-label="Close">
+                <img class="icon" src="https://raw.githubusercontent.com/nako-hikari/assets/main/ui/close.png" alt="">
+            </button>
+        </div>
+        <div class="modal-body" id="nakoModalBody"></div>
+        <div class="modal-footer" id="nakoModalFooter"></div>
+    </div>
+</div>
+
+<script>
+function toggleTheme() {
+    const root = document.documentElement;
+    const btn = document.querySelector('.theme-toggle');
+    const icon = document.getElementById('theme-icon');
+    const goingLight = root.getAttribute('data-theme') !== 'light';
+
+    btn.classList.add('spinning');
+    setTimeout(() => btn.classList.remove('spinning'), 400);
+
+    if (goingLight) {
+        root.setAttribute('data-theme', 'light');
+        icon.src = 'https://raw.githubusercontent.com/nako-hikari/assets/main/ui/sun.png';
+        localStorage.setItem('nako-theme', 'light');
+    } else {
+        root.removeAttribute('data-theme');
+        icon.src = 'https://raw.githubusercontent.com/nako-hikari/assets/main/ui/moon.png';
+        localStorage.setItem('nako-theme', 'dark');
+    }
+}
+
+(function() {
+    if (localStorage.getItem('nako-theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+        document.getElementById('theme-icon').src = 'https://raw.githubusercontent.com/nako-hikari/assets/main/ui/sun.png';
+    }
+})();
+
+function showModal(title, message, options) {
+    options = options || {};
+    document.getElementById('nakoModalTitle').textContent = title;
+    document.getElementById('nakoModalBody').textContent = message;
+
+    const footer = document.getElementById('nakoModalFooter');
+    footer.innerHTML = '';
+
+    if (options.onConfirm) {
+        const cancel = document.createElement('button');
+        cancel.className = 'secondary interactive';
+        cancel.textContent = options.cancelText || 'Cancel';
+        cancel.onclick = closeNakoModal;
+        footer.appendChild(cancel);
+
+        const confirmBtn = document.createElement('button');
+        confirmBtn.className = options.danger ? 'danger interactive' : 'primary interactive';
+        confirmBtn.textContent = options.confirmText || (options.danger ? 'Delete' : 'Confirm');
+        confirmBtn.onclick = () => { closeNakoModal(); options.onConfirm(); };
+        footer.appendChild(confirmBtn);
+    } else {
+        const ok = document.createElement('button');
+        ok.className = 'secondary interactive';
+        ok.textContent = 'OK';
+        ok.onclick = closeNakoModal;
+        footer.appendChild(ok);
+    }
+
+    document.getElementById('nakoModal').classList.add('open');
+}
+
+function closeNakoModal() {
+    document.getElementById('nakoModal').classList.remove('open');
+}
+
+document.getElementById('nakoModal').addEventListener('click', e => {
+    if (e.target.id === 'nakoModal') closeNakoModal();
+});
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeNakoModal();
+});
+
+window.alert = msg => showModal('Notice', String(msg));
+
+const $ = id => document.getElementById(id);
+const folderIcon = 'https://raw.githubusercontent.com/nako-hikari/assets/main/ui/folder.png';
+const toolIcon = 'https://raw.githubusercontent.com/nako-hikari/assets/main/ui/tools.png';
+const starIcon = 'https://raw.githubusercontent.com/nako-hikari/assets/main/ui/star.png';
+
+const SESSION_KEY = 'vault-key';
+
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64e = u8 => btoa(String.fromCharCode(...u8));
+
+async function deriveRaw(pass, salt, iter) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, 256));
+}
+const importKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+
+async function decryptBlob(buf, k) {
+    const u = new Uint8Array(buf);
+    return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, k, u.slice(12));
+}
+async function fetchBytes(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Request failed: ' + res.status + ' ' + url);
+    return res.arrayBuffer();
+}
+async function readVault(k) {
+    return JSON.parse(new TextDecoder().decode(await decryptBlob(await fetchBytes('/vault.enc'), k)));
+}
+
+let key = null;
+let tree = [];
+let externals = [];
+let loaded = false;
+let pins = JSON.parse(localStorage.getItem('nako-pins') || '[]');
+let list = localStorage.getItem('nako-view') === 'list';
+
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+function timeAgo(iso) {
+    const days = Math.round((Date.now() - new Date(iso)) / 86400000);
+    if (days <= 0) return 'today';
+    if (days === 1) return '1 day ago';
+    if (days < 30) return days + ' days ago';
+    const months = Math.round(days / 30);
+    if (months < 12) return months + (months === 1 ? ' month ago' : ' months ago');
+    const years = Math.round(days / 365);
+    return years + (years === 1 ? ' year ago' : ' years ago');
+}
+
+const isOpenHash = () => location.hash.startsWith('#open=');
+
+function openFolder() {
+    let items = tree;
+    const trail = [];
+    const h = isOpenHash() ? '' : location.hash.slice(1);
+    for (const part of h.split('/').filter(Boolean)) {
+        const node = items.find(n => n.children && encodeURIComponent(n.folder) === part);
+        if (!node) break;
+        trail.push(node);
+        items = node.children;
+    }
+    return { items, trail };
+}
+
+function flatten(items, trail = []) {
+    return items.flatMap(n => n.children
+        ? flatten(n.children, [...trail, n])
+        : [{ ...n, where: trail.map(t => t.name).join(' / ') }]);
+}
+
+const hashFor = trail => '#' + trail.map(n => encodeURIComponent(n.folder)).join('/');
+
+function render() {
+    $('grid').classList.toggle('list', list);
+    $('view').textContent = list ? 'Grid view' : 'List view';
+    if (!loaded) return;
+
+    const { items, trail } = openFolder();
+    const query = $('search').value.trim().toLowerCase();
+    const sort = $('sort').value;
+
+    $('crumbs').innerHTML = [{ name: 'Tools' }, ...trail].map((n, i) =>
+        `<a class="crumb interactive${i === trail.length ? ' current' : ''}" href="${hashFor(trail.slice(0, i))}">${esc(n.name)}</a>`
+    ).join('<span class="muted">/</span>');
+
+    const pool = query ? flatten(items) : items;
+    const results = pool.filter(n => n.name.toLowerCase().includes(query));
+    const pinned = n => pins.includes(n.path);
+
+    results.sort((a, b) => {
+        if (pinned(a) !== pinned(b)) return pinned(a) ? -1 : 1;
+        if (sort === 'name-asc') return a.name.localeCompare(b.name);
+        if (sort === 'name-desc') return b.name.localeCompare(a.name);
+        const diff = new Date(b.dateAdded) - new Date(a.dateAdded);
+        return sort === 'date-asc' ? -diff : diff;
+    });
+
+    const total = flatten(tree).length;
+    $('count').textContent = query
+        ? `${results.length} found`
+        : `${results.length} here, ${total} ${total === 1 ? 'tool' : 'tools'} total`;
+    $('unpin').hidden = !pins.length;
+
+    if (!results.length) {
+        $('grid').innerHTML = `<div class="card full muted">${query ? `No tools match "${esc(query)}".` : 'This folder is empty.'}</div>`;
+        return;
+    }
+
+    $('grid').innerHTML = results.map(n => {
+        const isFolder = n.type === 'category';
+        const href = isFolder ? hashFor([...trail, n]) : '#open=' + encodeURIComponent(n.path);
+        const size = isFolder ? flatten(n.children).length : 0;
+        const meta = isFolder
+            ? `${size} ${size === 1 ? 'tool' : 'tools'}`
+            : [n.where, 'Added ' + timeAgo(n.dateAdded)].filter(Boolean).map(esc).join(', ');
+        const fresh = !isFolder && Date.now() - new Date(n.dateAdded) < 7 * 86400000;
+        const icon = isFolder ? folderIcon : esc(n.icon || toolIcon);
+
+        return `
+            <div class="card tool-card${isFolder ? ' folder' : ''}">
+                <a class="tool-link interactive" href="${esc(href)}">
+                    <img class="icon icon-xl" src="${icon}" alt="">
+                    <span>
+                        <span class="tool-name">${esc(n.name)}</span>
+                        ${fresh ? '<span class="badge">New</span>' : ''}<br>
+                        <span class="muted">${meta}</span>
+                    </span>
+                </a>
+                ${isFolder ? '' : `
+                <button class="icon-button pin interactive${pinned(n) ? ' on' : ''}" data-path="${esc(n.path)}" aria-label="Pin ${esc(n.name)}" aria-pressed="${pinned(n)}">
+                    <img class="icon${pinned(n) ? ' icon-on-brand' : ''}" src="${starIcon}" alt="">
+                </button>`}
+            </div>`;
+    }).join('');
+}
+
+function showLocked(msg) {
+    key = null; tree = []; externals = []; loaded = false;
+    closeViewer();
+    $('app').hidden = true;
+    $('lockBtn').hidden = true;
+    $('lock').hidden = false;
+    $('lockMsg').textContent = msg || '';
+    $('pass').value = '';
+    setTimeout(() => $('pass').focus(), 50);
+}
+
+function startSession(k, data) {
+    key = k;
+    tree = data.tools || [];
+    externals = data.externals || [];
+    loaded = true;
+    $('lock').hidden = true;
+    $('app').hidden = false;
+    $('lockBtn').hidden = false;
+    route();
+    warmExternals();
+}
+
+function lockNow() {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+    if (isOpenHash()) history.replaceState(null, '', location.pathname);
+    showLocked('');
+}
+
+async function unlock(pass, remember) {
+    const params = await (await fetch('/vault.json')).json();
+    const raw = await deriveRaw(pass, b64d(params.salt), params.iter);
+    const k = await importKey(raw);
+    const data = await readVault(k);
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+    (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, b64e(raw));
+    startSession(k, data);
+}
+
+async function restoreSession() {
+    const saved = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    if (!saved) return showLocked('');
+    try {
+        const k = await importKey(b64d(saved));
+        startSession(k, await readVault(k));
+    } catch (err) {
+        if (err && err.name === 'OperationError') {
+            sessionStorage.removeItem(SESSION_KEY);
+            localStorage.removeItem(SESSION_KEY);
+            showLocked('The vault was re-encrypted. Enter your passphrase again.');
+        } else {
+            console.error(err);
+            showLocked('Could not load the vault. Check your connection, then unlock again.');
+        }
+    }
+}
+
+$('lock').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pass = $('pass').value;
+    if (!pass) return;
+    $('unlockBtn').disabled = true;
+    $('lockMsg').textContent = 'Unlocking...';
+    await new Promise(r => setTimeout(r, 30));
+    try {
+        await unlock(pass, $('remember').checked);
+    } catch (err) {
+        console.error(err);
+        $('lockMsg').textContent = err && err.name === 'OperationError'
+            ? 'Wrong passphrase.'
+            : 'Could not load the vault. Check your connection and try again.';
+    }
+    $('pass').value = '';
+    $('unlockBtn').disabled = false;
+});
+$('lockBtn').addEventListener('click', lockNow);
+
+let openToken = 0;
+let lastList = 'list-unset';
+let cameFromList = false;
+
+function findTool(path) {
+    return flatten(tree).find(n => n.path === path);
+}
+
+async function openTool(path) {
+    const token = ++openToken;
+    const node = findTool(path);
+    $('viewerTitle').textContent = node ? node.name : 'Tool';
+    $('viewer').hidden = false;
+    document.body.style.overflow = 'hidden';
+    try {
+        const url = '/' + path.split('/').map(encodeURIComponent).join('/');
+        const html = new TextDecoder().decode(await decryptBlob(await fetchBytes(url), key));
+        if (token !== openToken) return;
+        $('frame').srcdoc = html;
+    } catch (err) {
+        console.error(err);
+        if (token !== openToken) return;
+        closeViewer();
+        showModal('Could not open tool', 'The file is missing or the vault changed. Try the refresh button, or unlock again.');
+        history.replaceState(null, '', lastList === 'list-unset' ? location.pathname : lastList);
+    }
+}
+
+function closeViewer() {
+    openToken++;
+    if ($('viewer').hidden) return;
+    $('viewer').hidden = true;
+    const f = $('frame');
+    f.removeAttribute('srcdoc');
+    f.src = 'about:blank';
+    document.body.style.overflow = '';
+}
+
+$('viewerBack').addEventListener('click', () => {
+    if (cameFromList) history.back();
+    else location.replace(lastList === 'list-unset' ? location.pathname : lastList);
+});
+
+function route() {
+    if (!loaded) return;
+    if (isOpenHash()) {
+        cameFromList = lastList !== 'list-unset';
+        openTool(decodeURIComponent(location.hash.slice(6)));
+    } else {
+        lastList = location.hash || location.pathname;
+        closeViewer();
+        render();
+    }
+}
+
+const hasSW = 'serviceWorker' in navigator;
+
+async function warmExternals() {
+    if (!navigator.onLine || !('caches' in window)) return;
+    try {
+        const c = await caches.open('vault-ext-v1');
+        for (const u of externals) {
+            if (await c.match(u, { ignoreVary: true })) continue;
+            try {
+                const r = await fetch(u, { mode: 'cors', credentials: 'omit' });
+                if (r.ok) await c.put(u, r);
+            } catch (e) {
+                try { await c.put(u, await fetch(u, { mode: 'no-cors' })); } catch (e2) {}
+            }
+        }
+    } catch (e) { console.error(e); }
+}
+
+function showNet() {
+    const saved = hasSW && navigator.serviceWorker.controller ? ' / Saved' : '';
+    $('net').textContent = (navigator.onLine ? 'Online' : 'Offline') + saved;
+}
+
+async function checkUpdates() {
+    $('reload').disabled = true;
+    try {
+        if (!navigator.onLine) {
+            showModal('Offline', 'You are offline. Showing the saved list.');
+        } else if (hasSW) {
+            const reg = await navigator.serviceWorker.getRegistration();
+            if (reg) await reg.update();
+        }
+        if (key) { const data = await readVault(key); tree = data.tools || []; externals = data.externals || []; route(); warmExternals(); }
+    } catch (err) {
+        console.error(err);
+        showModal('Refresh failed', 'Showing the list you already have. Check your connection and try again.');
+    }
+    $('reload').disabled = false;
+}
+
+function savePins() {
+    localStorage.setItem('nako-pins', JSON.stringify(pins));
+    render();
+}
+
+$('search').addEventListener('input', render);
+$('search').addEventListener('keydown', e => {
+    if (e.key === 'Enter') $('grid').querySelector('.tool-link')?.click();
+    if (e.key === 'Escape') { e.target.value = ''; render(); }
+});
+$('sort').value = localStorage.getItem('nako-sort') || 'date-desc';
+$('sort').addEventListener('change', e => {
+    localStorage.setItem('nako-sort', e.target.value);
+    render();
+});
+$('view').addEventListener('click', () => {
+    list = !list;
+    localStorage.setItem('nako-view', list ? 'list' : 'grid');
+    render();
+});
+$('reload').addEventListener('click', checkUpdates);
+$('grid').addEventListener('click', e => {
+    const btn = e.target.closest('.pin');
+    if (!btn) return;
+    const path = btn.dataset.path;
+    pins = pins.includes(path) ? pins.filter(p => p !== path) : [...pins, path];
+    savePins();
+});
+$('unpin').addEventListener('click', () => {
+    showModal('Clear pins', 'Remove every pinned tool?', {
+        danger: true,
+        confirmText: 'Clear',
+        onConfirm: () => { pins = []; savePins(); }
+    });
+});
+document.addEventListener('keydown', e => {
+    if (e.key === '/' && loaded && !$('app').hidden && document.activeElement !== $('search')) {
+        e.preventDefault();
+        $('search').focus();
+    }
+});
+window.addEventListener('hashchange', () => {
+    if (!isOpenHash()) $('search').value = '';
+    route();
+});
+window.addEventListener('online', () => { showNet(); warmExternals(); });
+window.addEventListener('offline', showNet);
+
+showNet();
+render();
+restoreSession();
+
+if (hasSW) {
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', async () => {
+        showNet();
+        if (hadController && key) {
+            try { const data = await readVault(key); tree = data.tools || []; externals = data.externals || []; route(); warmExternals(); }
+            catch (err) { if (err && err.name === 'OperationError') lockNow(); }
+        }
+        hadController = true;
+    });
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/service-worker.js').then(showNet).catch(console.error);
+    });
+}
+</script>
+
+</body>
+</html>
