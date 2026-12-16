@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Encrypted, offline-capable private tools library",
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "encrypt": "node scripts/build.mjs"
   },
   "engines": {
     "node": ">=18"
